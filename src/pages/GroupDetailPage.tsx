@@ -14,7 +14,7 @@ import { useGroup, useGroupMembers } from "@/features/groups/api";
 import { useAuth } from "@/lib/auth";
 import { formatExpenseDate } from "@/lib/date";
 import { formatMoney } from "@/lib/money";
-import type { ExpenseFilters } from "@/types/models";
+import type { Expense, ExpenseFilters } from "@/types/models";
 
 type Tab = "expenses" | "balances";
 
@@ -42,6 +42,15 @@ export function GroupDetailPage() {
   }, [members.data, myId]);
 
   const myBalance = balances.data?.find((b) => b.user_id === myId)?.net_minor ?? 0;
+  const expenseGroups = useMemo(() => {
+    const groups = new Map<string, Expense[]>();
+    for (const expense of expenses.data ?? []) {
+      const group = groups.get(expense.expense_date) ?? [];
+      group.push(expense);
+      groups.set(expense.expense_date, group);
+    }
+    return [...groups];
+  }, [expenses.data]);
 
   if (group.isLoading) return <Spinner label="Loading group" />;
   if (group.isError || !group.data) return <Alert>This group doesn't exist, or you're not a member of it.</Alert>;
@@ -189,58 +198,70 @@ export function GroupDetailPage() {
             />
           )}
 
-          <ul className="flex flex-col gap-2">
-            {expenses.data?.map((expense) => {
-              const myShare = expense.shares.find((s) => s.user_id === myId)?.share_amount_minor ?? 0;
-              const payer = expense.payers[0];
-              return (
-                <li key={expense.id}>
-                  <Link
-                    to={`/groups/${groupId}/expenses/${expense.id}/edit`}
-                    className="block group focus:outline-none"
-                  >
-                    <Card className="flex items-center gap-3 transition-colors group-hover:border-slate-300 group-hover:bg-slate-100/50">
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-lg">
-                        {expense.category?.icon ?? "🧾"}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-slate-900 group-hover:text-brand-700 transition-colors">
-                          {expense.description}
-                        </p>
-                        <p className="truncate text-xs text-slate-500">
-                          {payer ? `${nameFor(payer.user_id)} paid` : "Paid"} ·{" "}
-                          {formatExpenseDate(expense.expense_date)}
-                          {expense.category ? ` · ${expense.category.name}` : ""}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-medium tabular-nums text-slate-900">
-                          {formatMoney(expense.total_amount_minor, currency)}
-                        </p>
-                        <p className="text-xs tabular-nums text-slate-500">
-                          your share {formatMoney(myShare, currency)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${expense.description}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (window.confirm(`Delete "${expense.description}"?`)) {
-                            deleteExpense.mutate(expense.id);
-                          }
-                        }}
-                        className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors"
-                      >
-                        <Trash2 size={16} aria-hidden />
-                      </button>
-                    </Card>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="flex flex-col gap-4">
+            {expenseGroups.map(([date, dateExpenses]) => (
+              <section key={date}>
+                <div className="mb-2 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-slate-200" aria-hidden />
+                  <h2 className="shrink-0 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+                    {formatExpenseDate(date)}
+                  </h2>
+                  <div className="h-px flex-1 bg-slate-200" aria-hidden />
+                </div>
+                <ul className="flex flex-col gap-2">
+                  {dateExpenses.map((expense) => {
+                    const myShare = expense.shares.find((s) => s.user_id === myId)?.share_amount_minor ?? 0;
+                    const payer = expense.payers[0];
+                    return (
+                      <li key={expense.id}>
+                        <Link
+                          to={`/groups/${groupId}/expenses/${expense.id}/edit`}
+                          className="block group focus:outline-none"
+                        >
+                          <Card className="flex items-center gap-3 transition-colors group-hover:border-slate-300 group-hover:bg-slate-100/50">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-lg">
+                              {expense.category?.icon ?? "🧾"}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-slate-900 group-hover:text-brand-700 transition-colors">
+                                {expense.description}
+                              </p>
+                              <p className="truncate text-xs text-slate-500">
+                                {payer ? `${nameFor(payer.user_id)} paid` : "Paid"}
+                                {expense.category ? ` · ${expense.category.name}` : ""}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-medium tabular-nums text-slate-900">
+                                {formatMoney(expense.total_amount_minor, currency)}
+                              </p>
+                              <p className="text-xs tabular-nums text-slate-500">
+                                your share {formatMoney(myShare, currency)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${expense.description}`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (window.confirm(`Delete "${expense.description}"?`)) {
+                                  deleteExpense.mutate(expense.id);
+                                }
+                              }}
+                              className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                            >
+                              <Trash2 size={16} aria-hidden />
+                            </button>
+                          </Card>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         </div>
       )}
 
