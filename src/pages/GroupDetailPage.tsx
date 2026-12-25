@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { ChevronLeft, Plus, Receipt, Settings, Trash2 } from "lucide-react";
+import { ArrowRightLeft, ChevronLeft, Plus, Receipt, Settings, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Alert, Button, Card, EmptyState, SelectField, Spinner } from "@/components/ui";
@@ -8,15 +8,19 @@ import {
   useCategories,
   useDeleteExpense,
   useExpenses,
-  useSimplifiedDebts
+  useSimplifiedDebts,
+  useSettlements
 } from "@/features/expenses/api";
 import { useGroup, useGroupMembers } from "@/features/groups/api";
 import { useAuth } from "@/lib/auth";
-import { formatExpenseDate } from "@/lib/date";
+import { formatExpenseDate, getLocalDateString } from "@/lib/date";
 import { formatMoney } from "@/lib/money";
-import type { Expense, ExpenseFilters } from "@/types/models";
+import type { Expense, ExpenseFilters, Settlement } from "@/types/models";
 
 type Tab = "expenses" | "balances";
+type GroupActivity =
+  | { kind: "expense"; item: Expense }
+  | { kind: "settlement"; item: Settlement };
 
 export function GroupDetailPage() {
   const { groupId } = useParams<{ groupId: string }>();
@@ -30,6 +34,7 @@ export function GroupDetailPage() {
   const members = useGroupMembers(groupId);
   const categories = useCategories(groupId);
   const expenses = useExpenses(groupId, filters);
+  const settlements = useSettlements(groupId);
   const balances = useBalances(groupId);
   const debts = useSimplifiedDebts(groupId);
   const deleteExpense = useDeleteExpense(groupId!);
@@ -42,15 +47,31 @@ export function GroupDetailPage() {
   }, [members.data, myId]);
 
   const myBalance = balances.data?.find((b) => b.user_id === myId)?.net_minor ?? 0;
-  const expenseGroups = useMemo(() => {
-    const groups = new Map<string, Expense[]>();
+  const activityGroups = useMemo(() => {
+    const groups = new Map<string, GroupActivity[]>();
     for (const expense of expenses.data ?? []) {
       const group = groups.get(expense.expense_date) ?? [];
-      group.push(expense);
+      group.push({ kind: "expense", item: expense });
       groups.set(expense.expense_date, group);
     }
-    return [...groups];
-  }, [expenses.data]);
+    for (const settlement of settlements.data ?? []) {
+      const date = getLocalDateString(new Date(settlement.settled_at));
+      const group = groups.get(date) ?? [];
+      group.push({ kind: "settlement", item: settlement });
+      groups.set(date, group);
+    }
+
+    return [...groups]
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([date, activities]) => [
+        date,
+        activities.sort((a, b) => {
+          const timeA = a.kind === "expense" ? a.item.created_at : a.item.settled_at;
+          const timeB = b.kind === "expense" ? b.item.created_at : b.item.settled_at;
+          return timeB.localeCompare(timeA);
+        })
+      ] as const);
+  }, [expenses.data, settlements.data]);
 
   if (group.isLoading) return <Spinner label="Loading group" />;
   if (group.isError || !group.data) return <Alert>This group doesn't exist, or you're not a member of it.</Alert>;
@@ -189,17 +210,18 @@ export function GroupDetailPage() {
 
           {expenses.isLoading && <Spinner label="Loading expenses" />}
           {expenses.isError && <Alert>Could not load expenses.</Alert>}
+          {settlements.isError && <Alert>Could not load settlements.</Alert>}
 
-          {expenses.data?.length === 0 && (
+          {expenses.data?.length === 0 && settlements.data?.length === 0 && (
             <EmptyState
               icon={<Receipt size={32} aria-hidden />}
-              title="No expenses yet"
-              body="Add the first one and everyone's balance updates straight away."
+              title="No activity yet"
+              body="Add an expense or record a settlement to start this group's history."
             />
           )}
 
           <div className="flex flex-col gap-4">
-            {expenseGroups.map(([date, dateExpenses]) => (
+            {activityGroups.map(([date, activities]) => (
               <section key={date}>
                 <div className="mb-2 flex items-center gap-3">
                   <div className="h-px flex-1 bg-slate-200" aria-hidden />
@@ -209,11 +231,36 @@ export function GroupDetailPage() {
                   <div className="h-px flex-1 bg-slate-200" aria-hidden />
                 </div>
                 <ul className="flex flex-col gap-2">
-                  {dateExpenses.map((expense) => {
+                  {activities.map((activity) => {
+                    if (activity.kind === "settlement") {
+                      const settlement = activity.item;
+                      return (
+                        <li key={`settlement-${settlement.id}`}>
+                          <Card className="flex items-center gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                              <ArrowRightLeft size={18} aria-hidden />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-slate-900">
+                                {nameFor(settlement.from_user)} paid {nameFor(settlement.to_user)}
+                              </p>
+                              <p className="truncate text-xs text-slate-500">
+                                Settlement{settlement.note ? ` · ${settlement.note}` : ""}
+                              </p>
+                            </div>
+                            <p className="shrink-0 font-medium tabular-nums text-slate-900">
+                              {formatMoney(settlement.amount_minor, settlement.currency)}
+                            </p>
+                          </Card>
+                        </li>
+                      );
+                    }
+
+                    const expense = activity.item;
                     const myShare = expense.shares.find((s) => s.user_id === myId)?.share_amount_minor ?? 0;
                     const payer = expense.payers[0];
                     return (
-                      <li key={expense.id}>
+                      <li key={`expense-${expense.id}`}>
                         <Link
                           to={`/groups/${groupId}/expenses/${expense.id}/edit`}
                           className="block group focus:outline-none"
